@@ -1,0 +1,11 @@
+name: Verifica avvio Radar
+on:
+  workflow_dispatch:
+permissions: {}
+jobs:
+  verifica:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Verifica disponibilità del runner
+        run: python3 --version
