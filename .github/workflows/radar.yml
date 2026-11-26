@@ -7,5 +7,25 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
-      - name: Verifica disponibilità del runner
-        run: python3 --version
+      - name: Controlla accesso in sola lettura
+        env:
+          RADAR_READ_TOKEN: ${{ secrets.RADAR_READ_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import os
+          from urllib.request import Request, urlopen
+
+          token = os.environ.get('RADAR_READ_TOKEN')
+          if not token:
+              raise SystemExit('Credenziale di sola lettura da configurare.')
+          api = 'https://api.github.com/repos/josephinefuoco-netizen/Radar-offerte-amazon/contents/'
+          headers = {'Authorization': f'Bearer {token}', 'Accept': 'application/vnd.github+json'}
+          for path in ('radar_plus.py', 'offerte_viste_plus.json'):
+              try:
+                  with urlopen(Request(api + path, headers=headers), timeout=15) as response:
+                      if not response.read(1):
+                          raise ValueError('Empty response')
+              except (OSError, ValueError):
+                  raise SystemExit('Verifica privata non riuscita. Controllare le autorizzazioni.') from None
+          print('Accesso in sola lettura verificato.')
+          PY
