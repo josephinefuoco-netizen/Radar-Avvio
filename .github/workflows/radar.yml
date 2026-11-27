@@ -1,5 +1,7 @@
 name: Radar Offerte Amazon
 on:
+  schedule:
+    - cron: '2-57/5 * * * *'
   workflow_dispatch:
 permissions: {}
 concurrency:
