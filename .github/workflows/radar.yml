@@ -1,45 +1,54 @@
-name: Verifica avvio Radar
+name: Radar Offerte Amazon
 on:
   workflow_dispatch:
 permissions: {}
+concurrency:
+  group: radar-produzione
+  cancel-in-progress: false
 jobs:
-  verifica:
+  radar:
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 20
     steps:
-      - name: Diagnosi Telegram senza invii
+      - name: Configura Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Esegui Radar e salva lo storico
         env:
+          RADAR_WRITE_TOKEN: ${{ secrets.RADAR_WRITE_TOKEN }}
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: '@RadarOfferteAmazonItalia'
+          TELEGRAM_PUBLIC_CHANNEL_ID: '@RadarOfferteAmazonItalia'
+          GIT_TERMINAL_PROMPT: '0'
         run: |
-          python3 - <<'PY'
-          import json
-          import os
-          import re
-          from urllib.error import HTTPError, URLError
-          from urllib.parse import urlencode
-          from urllib.request import urlopen
-
-          token = os.environ.get('TELEGRAM_TOKEN', '').strip()
-          if not re.fullmatch(r'[0-9]+:[A-Za-z0-9_-]+', token):
-              raise SystemExit('TELEGRAM_TOKEN assente o formato errato.')
-
-          def call(method, **params):
-              url = f'https://api.telegram.org/bot{token}/{method}?' + urlencode(params)
-              try:
-                  with urlopen(url, timeout=15) as response:
-                      payload = json.load(response)
-                  return payload['result']
-              except HTTPError as error:
-                  raise SystemExit(f'Telegram {method}: HTTP {error.code}.') from None
-              except (URLError, TimeoutError, ValueError, KeyError):
-                  raise SystemExit(f'Telegram {method}: risposta non disponibile.') from None
-
-          bot = call('getMe')
-          print('Token valido per @' + bot['username'], flush=True)
-          member = call('getChatMember', chat_id='@RadarOfferteAmazonItalia', user_id=bot['id'])
-          status = member['status']
-          allowed = status == 'creator' or member.get('can_post_messages', False)
-          print(f'Ruolo: {status}. Pubblicazione consentita: {allowed}.', flush=True)
-          if not allowed:
-              raise SystemExit(1)
+          set -eu
+          test -n "$RADAR_WRITE_TOKEN" && test -n "$TELEGRAM_TOKEN" || { echo 'Credenziali mancanti'; exit 1; }
+          auth=$(printf 'x-access-token:%s' "$RADAR_WRITE_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraHeader
+          export GIT_CONFIG_VALUE_0="Authorization: Basic $auth"
+          remote=https://github.com/josephinefuoco-netizen/Radar-offerte-amazon.git
+          git clone -q --depth 1 --branch main "$remote" radar >/dev/null 2>&1 || { echo 'Lettura privata fallita'; exit 1; }
+          cd radar
+          git push --dry-run origin HEAD:main >/dev/null 2>&1 || { echo 'Scrittura archivio non autorizzata'; exit 1; }
+          test -s offerte_viste_plus.json || { echo 'Archivio assente'; exit 1; }
+          python -m pip install beautifulsoup4 >/dev/null 2>&1 || { echo 'Installazione dipendenze fallita'; exit 1; }
+          radar_status=0
+          env -u RADAR_WRITE_TOKEN -u GIT_CONFIG_VALUE_0 -u GIT_CONFIG_KEY_0 -u GIT_CONFIG_COUNT python -u radar_plus.py > "$RUNNER_TEMP/radar.log" 2>&1 || radar_status=$?
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- offerte_viste_plus.json
+          if test -f facebook_offerte.json; then git add -- facebook_offerte.json; fi
+          if ! git diff --cached --quiet; then
+            git commit -qm 'Aggiorna archivio Radar [skip ci]'
+            git push origin HEAD:main >/dev/null 2>&1 || { echo 'Salvataggio archivio fallito'; exit 1; }
+          fi
+          python - <<'PY'
+          import os, re
+          from pathlib import Path
+          log = (Path(os.environ['RUNNER_TEMP']) / 'radar.log').read_text(errors='replace')
+          counts = re.findall(r'Segnalazioni inviate:\s*(\d+)', log)
+          print('Segnalazioni inviate: ' + counts[-1] if counts else 'Conteggio invii non disponibile.')
           PY
+          exit "$radar_status"
