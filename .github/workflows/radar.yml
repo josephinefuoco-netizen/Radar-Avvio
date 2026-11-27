@@ -29,3 +29,45 @@ jobs:
                   raise SystemExit('Verifica privata non riuscita. Controllare le autorizzazioni.') from None
           print('Accesso in sola lettura verificato.')
           PY
+
+      - name: Verifica autorizzazioni del bot e dell’archivio
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          RADAR_WRITE_TOKEN: ${{ secrets.RADAR_WRITE_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from urllib.parse import urlencode
+          from urllib.request import Request, urlopen
+
+          def get(url, headers=None):
+              with urlopen(Request(url, headers=headers or {}), timeout=15) as response:
+                  return json.load(response)
+
+          write_token = os.environ.get('RADAR_WRITE_TOKEN')
+          if not write_token:
+              raise SystemExit('RADAR_WRITE_TOKEN mancante.')
+          try:
+              repo = get('https://api.github.com/repos/josephinefuoco-netizen/Radar-offerte-amazon',
+                         {'Authorization': f'Bearer {write_token}'})
+              if not repo.get('permissions', {}).get('push'):
+                  raise ValueError()
+          except (OSError, ValueError):
+              raise SystemExit('Verifica autorizzazione GitHub non riuscita.') from None
+          print('Autorizzazione GitHub rilevata.')
+
+          token = os.environ.get('TELEGRAM_TOKEN')
+          if not token:
+              raise SystemExit('TELEGRAM_TOKEN mancante.')
+          try:
+              base = f'https://api.telegram.org/bot{token}/'
+              bot_id = get(base + 'getMe')['result']['id']
+              query = urlencode({'chat_id': '@RadarOfferteAmazonItalia', 'user_id': bot_id})
+              member = get(base + 'getChatMember?' + query)['result']
+              if member['status'] != 'creator' and not member.get('can_post_messages'):
+                  raise ValueError()
+          except (OSError, KeyError, ValueError):
+              raise SystemExit('Token Telegram non valido o bot senza permesso di pubblicare.') from None
+          print('Autorizzazione Telegram verificata senza inviare messaggi.')
+          PY
