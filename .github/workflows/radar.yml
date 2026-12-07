@@ -31,7 +31,7 @@ jobs:
           export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraHeader
           export GIT_CONFIG_VALUE_0="Authorization: Basic $auth"
           remote=https://github.com/josephinefuoco-netizen/Radar-offerte-amazon.git
-          git clone -q --depth 1 --branch main "$remote" radar >/dev/null 2>&1 || { echo 'Lettura privata fallita'; exit 1; }
+          git clone -q --single-branch --branch main "$remote" radar >/dev/null 2>&1 || { echo 'Lettura privata fallita'; exit 1; }
           cd radar
           git push --dry-run origin HEAD:main >/dev/null 2>&1 || { echo 'Scrittura archivio non autorizzata'; exit 1; }
           test -s offerte_viste_plus.json || { echo 'Archivio assente'; exit 1; }
@@ -52,8 +52,14 @@ jobs:
           if ! git diff --cached --quiet; then
             git commit -qm 'Aggiorna archivio Radar [skip ci]'
             for attempt in 1 2 3; do
-              if git push origin HEAD:main >/dev/null 2>&1; then
+              if git push origin HEAD:main >"$RUNNER_TEMP/radar-push.log" 2>&1; then
                 break
+              fi
+              if grep -Eqi 'non-fast-forward|fetch first' "$RUNNER_TEMP/radar-push.log"; then
+                echo "Archivio aggiornato nel frattempo (tentativo $attempt)"
+              elif grep -Eqi '403|permission denied|not allowed|protected branch|repository rule' "$RUNNER_TEMP/radar-push.log"; then
+                echo 'GitHub ha rifiutato la scrittura dell’archivio per permessi o regole del ramo'
+                exit 1
               fi
               if test "$attempt" -eq 3; then
                 echo 'Salvataggio archivio fallito'
