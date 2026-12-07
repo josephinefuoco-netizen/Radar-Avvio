@@ -38,14 +38,6 @@ jobs:
           python -m pip install beautifulsoup4 >/dev/null 2>&1 || { echo 'Installazione dipendenze fallita'; exit 1; }
           radar_status=0
           env -u RADAR_WRITE_TOKEN -u GIT_CONFIG_VALUE_0 -u GIT_CONFIG_KEY_0 -u GIT_CONFIG_COUNT python -u radar_plus.py > "$RUNNER_TEMP/radar.log" 2>&1 || radar_status=$?
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add -- offerte_viste_plus.json
-          if test -f facebook_offerte.json; then git add -- facebook_offerte.json; fi
-          if ! git diff --cached --quiet; then
-            git commit -qm 'Aggiorna archivio Radar [skip ci]'
-            git push origin HEAD:main >/dev/null 2>&1 || { echo 'Salvataggio archivio fallito'; exit 1; }
-          fi
           python - <<'PY'
           import os, re
           from pathlib import Path
@@ -53,4 +45,26 @@ jobs:
           counts = re.findall(r'Segnalazioni inviate:\s*(\d+)', log)
           print('Segnalazioni inviate: ' + counts[-1] if counts else 'Conteggio invii non disponibile.')
           PY
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- offerte_viste_plus.json
+          if test -f facebook_offerte.json; then git add -- facebook_offerte.json; fi
+          if ! git diff --cached --quiet; then
+            git commit -qm 'Aggiorna archivio Radar [skip ci]'
+            for attempt in 1 2 3; do
+              if git push origin HEAD:main >/dev/null 2>&1; then
+                break
+              fi
+              if test "$attempt" -eq 3; then
+                echo 'Salvataggio archivio fallito'
+                exit 1
+              fi
+              git fetch -q origin main >/dev/null 2>&1 &&
+                git rebase FETCH_HEAD >/dev/null 2>&1 || {
+                  git rebase --abort >/dev/null 2>&1 || true
+                  echo 'Impossibile integrare gli aggiornamenti dell’archivio'
+                  exit 1
+                }
+            done
+          fi
           exit "$radar_status"
